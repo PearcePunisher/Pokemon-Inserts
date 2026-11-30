@@ -2845,13 +2845,14 @@ dependencies = [
 
 [[package]]
 name = "pokemon-inserts"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
  "dirs",
  "eframe",
  "image",
+ "miniz_oxide 0.8.9",
  "open",
  "pdf-writer",
  "reqwest",

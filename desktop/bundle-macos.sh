@@ -17,11 +17,11 @@ if [[ "${1:-}" == "--universal" ]]; then
     "target/aarch64-apple-darwin/release/$BIN_NAME" \
     "target/x86_64-apple-darwin/release/$BIN_NAME"
   BIN="target/universal/$BIN_NAME"
-  ARCH=universal
+  DMG_NAME="Pokemon-Inserts-macOS.dmg"
 else
   cargo build --release
   BIN="target/release/$BIN_NAME"
-  ARCH=$(uname -m)
+  DMG_NAME="Pokemon-Inserts-macOS-$(uname -m).dmg"
 fi
 
 APP="dist/Pokemon Inserts.app"
@@ -46,7 +46,8 @@ PLIST
 # Ad-hoc signature: not notarized, but required for Apple Silicon to launch it.
 codesign --force --deep --sign - "$APP"
 
-DMG="dist/Pokemon-Inserts-$VERSION-macos-$ARCH.dmg"
+# Stable file name (no version) so the "latest release" download link never changes.
+DMG="dist/$DMG_NAME"
 STAGE=$(mktemp -d)
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"

@@ -1,5 +1,21 @@
 # Pokemon Inserts Generator
 
+## Download the app (Mac & Windows)
+
+| Mac (Apple Silicon & Intel) | Windows 10/11 (64-bit) |
+|---|---|
+| [**Download .dmg**](https://github.com/PearcePunisher/Pokemon-Inserts/releases/latest/download/Pokemon-Inserts-macOS.dmg) | [**Download .exe**](https://github.com/PearcePunisher/Pokemon-Inserts/releases/latest/download/Pokemon-Inserts-Windows.exe) |
+| Drag the app to Applications. First launch: **System Settings → Privacy & Security → Open Anyway**. | Just run it. If SmartScreen warns: **More info → Run anyway**. |
+
+No Python needed. Pick sets from the full Limitless TCG list, sort and combine them, and print
+at home or export print-shop-ready PDFs (bleed, crop marks, color bars). See
+[desktop/README.md](desktop/README.md) for details. All versions are on the
+[Releases page](https://github.com/PearcePunisher/Pokemon-Inserts/releases).
+
+---
+
+## Python version (original)
+
 A simple cross-platform desktop app to:
 - Scrape card images from a Limitless TCG set URL
 - Generate numbered insert images

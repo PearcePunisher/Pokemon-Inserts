@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pokémon Inserts: printable binder placeholders</title>
+<meta name="description" content="Free desktop app for Mac and Windows that turns any card set into printable, numbered binder inserts.">
+<style>
+  :root {
+    --bg: #f6f7f9; --fg: #16181d; --muted: #5b6270; --card: #fff; --line: #e3e6eb;
+    --accent: #d93838; --accent-ink: #fff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111317; --fg: #eceef2; --muted: #a2a9b6; --card: #1a1d23; --line: #2a2e36; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); }
+  main { max-width: 860px; margin: 0 auto; padding: 56px 20px 72px; }
+  h1 { font-size: clamp(2rem, 5vw, 2.8rem); line-height: 1.1; margin: 0 0 12px; letter-spacing: -0.02em; }
+  .lead { font-size: 1.15rem; color: var(--muted); margin: 0 0 32px; max-width: 46ch; }
+  .download { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 8px; }
+  .btn { display: inline-flex; align-items: center; gap: 10px; padding: 14px 22px; border-radius: 10px; font-weight: 600; text-decoration: none; border: 1px solid var(--line); color: var(--fg); background: var(--card); }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-size: 1.05rem; }
+  .btn:hover { filter: brightness(1.05); }
+  .meta { color: var(--muted); font-size: 0.9rem; margin: 6px 0 40px; }
+  .meta a { color: inherit; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin: 0 0 40px; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+  .panel h2 { font-size: 1rem; margin: 0 0 6px; }
+  .panel p, .panel li { color: var(--muted); margin: 0; font-size: 0.95rem; }
+  .panel ol { margin: 0; padding-left: 1.2em; }
+  .panel li + li { margin-top: 4px; }
+  h3 { margin: 0 0 12px; font-size: 1.15rem; }
+  footer { color: var(--muted); font-size: 0.85rem; margin-top: 48px; border-top: 1px solid var(--line); padding-top: 16px; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Pokémon Inserts</h1>
+  <p class="lead">A free desktop app that turns any card set into printable, numbered binder inserts: at home on Letter paper, or print-ready for a print shop.</p>
+
+  <div class="download">
+    <a id="primary" class="btn primary" href="https://github.com/PearcePunisher/Pokemon-Inserts/releases/latest">Download</a>
+    <a id="secondary" class="btn" href="https://github.com/PearcePunisher/Pokemon-Inserts/releases/latest">Other platforms</a>
+  </div>
+  <p class="meta"><span id="version">Latest release</span> · <a href="https://github.com/PearcePunisher/Pokemon-Inserts/releases">All releases</a> · <a href="https://github.com/PearcePunisher/Pokemon-Inserts">Source on GitHub</a></p>
+
+  <div class="grid">
+    <div class="panel">
+      <h2>Pick sets, not URLs</h2>
+      <p>Choose one or more sets from the full list, grouped by era, and combine them into one print job.</p>
+    </div>
+    <div class="panel">
+      <h2>Sort, cut &amp; stack</h2>
+      <p>Order by set, Pokédex number, name, type or rarity. Cut &amp; stack mode lets you cut the whole pile at once and get the cards back in order.</p>
+    </div>
+    <div class="panel">
+      <h2>Print-shop ready</h2>
+      <p>1/8″ bleed, crop marks, registration targets, CMYK color bars and a slug line, on press sheets or one card per page.</p>
+    </div>
+    <div class="panel">
+      <h2>Home printing too</h2>
+      <p>3 × 3 on Letter with rounded corners, a low-ink style, and double-sided binder pages.</p>
+    </div>
+  </div>
+
+  <h3>Installing</h3>
+  <div class="grid">
+    <div class="panel">
+      <h2>Mac (Apple Silicon &amp; Intel)</h2>
+      <ol>
+        <li>Open the <code>.dmg</code> and drag the app to Applications.</li>
+        <li>Open it. The first time, macOS says it can't verify the developer.</li>
+        <li>Go to <b>System Settings → Privacy &amp; Security</b>, scroll down and click <b>Open Anyway</b>.</li>
+      </ol>
+    </div>
+    <div class="panel">
+      <h2>Windows 10/11 (64-bit)</h2>
+      <ol>
+        <li>Run <code>Pokemon-Inserts-Windows.exe</code>. No installer needed.</li>
+        <li>If SmartScreen appears, click <b>More info → Run anyway</b>.</li>
+        <li>Optionally move it somewhere permanent and pin it to Start.</li>
+      </ol>
+    </div>
+  </div>
+
+  <footer>
+    The app isn't code-signed, which is why your computer asks for confirmation the first time. Card data and images come from Limitless TCG.
+    Pokémon and card names are trademarks of Nintendo, Creatures and GAME FREAK; this is an unofficial fan tool.
+  </footer>
+</main>
+<script>
+  const repo = "PearcePunisher/Pokemon-Inserts";
+  const base = `https://github.com/${repo}/releases/latest/download/`;
+  const files = {
+    mac: { file: "Pokemon-Inserts-macOS.dmg", label: "Download for Mac" },
+    win: { file: "Pokemon-Inserts-Windows.exe", label: "Download for Windows" },
+  };
+  const ua = navigator.userAgent;
+  const os = /Mac|iPhone|iPad/.test(ua) ? "mac" : /Win/.test(ua) ? "win" : null;
+  const primary = document.getElementById("primary");
+  const secondary = document.getElementById("secondary");
+  if (os) {
+    primary.href = base + files[os].file;
+    primary.textContent = files[os].label;
+    const other = os === "mac" ? "win" : "mac";
+    secondary.href = base + files[other].file;
+    secondary.textContent = files[other].label;
+  } else {
+    primary.href = base + files.mac.file;
+    primary.textContent = files.mac.label;
+    secondary.href = base + files.win.file;
+    secondary.textContent = files.win.label;
+  }
+  fetch(`https://api.github.com/repos/${repo}/releases/latest`)
+    .then(r => (r.ok ? r.json() : null))
+    .then(rel => {
+      if (!rel) return;
+      const date = new Date(rel.published_at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+      document.getElementById("version").textContent = `Version ${rel.tag_name.replace(/^v/, "")}, released ${date}`;
+    })
+    .catch(() => {});
+</script>
+</body>
+</html>

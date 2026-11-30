@@ -46,10 +46,10 @@ jobs:
       - run: cargo build --release
       - name: Rename exe
         shell: bash
+        # Stable file name (no version) so the "latest release" download link never changes.
         run: |
-          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           mkdir -p dist
-          cp target/release/pokemon-inserts.exe "dist/Pokemon-Inserts-$VERSION-windows-x64.exe"
+          cp target/release/pokemon-inserts.exe dist/Pokemon-Inserts-Windows.exe
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -73,7 +73,12 @@ jobs:
           generate_release_notes: true
           body: |
             ## Download
-            - **Mac** (Apple Silicon & Intel): the `.dmg`. Open it and drag the app to Applications.
-              The app isn't notarized, so the first time, right-click it and choose **Open**
-              (or allow it in System Settings → Privacy & Security).
-            - **Windows**: the `.exe`. If SmartScreen warns, choose **More info → Run anyway**.
+            - **Mac** (Apple Silicon & Intel): [Pokemon-Inserts-macOS.dmg](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/Pokemon-Inserts-macOS.dmg).
+              Open it and drag the app to Applications. The app isn't notarized, so the first time macOS
+              blocks it: open **System Settings → Privacy & Security** and click **Open Anyway**
+              (on macOS 14 and older you can also right-click the app and choose **Open**).
+            - **Windows** (64-bit): [Pokemon-Inserts-Windows.exe](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/Pokemon-Inserts-Windows.exe).
+              No install needed, just run it. If SmartScreen warns, choose **More info → Run anyway**.
+
+            Always-latest links: `https://github.com/${{ github.repository }}/releases/latest/download/Pokemon-Inserts-macOS.dmg`
+            and `…/Pokemon-Inserts-Windows.exe`.

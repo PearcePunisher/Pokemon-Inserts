@@ -1,18 +1,34 @@
-//! Fetches a set from Limitless TCG using the list view, which carries the
-//! card number, name and image URL for every card on a single page.
+//! Fetches data from Limitless TCG:
+//! - the list of sets (https://limitlesstcg.com/cards), grouped by era;
+//! - a set's cards via its list view, which carries number, name, type,
+//!   rarity and image URL for every card on a single page.
 
 use anyhow::{anyhow, bail, Context, Result};
 use image::DynamicImage;
 use reqwest::blocking::Client;
 use reqwest::Url;
-use scraper::{Html, Selector};
+use scraper::{ElementRef, Html, Selector};
 use std::time::Duration;
+
+pub const BASE: &str = "https://limitlesstcg.com";
 
 #[derive(Clone, Debug)]
 pub struct Card {
+    /// Code of the set the card belongs to, e.g. "DLR".
+    pub set_code: String,
     /// Number exactly as printed on the site, e.g. "1" or "TG05".
     pub number: String,
     pub name: String,
+    /// Energy type letter for Pokémon (G, R, W, L, P, F, D, M, N, C, Y);
+    /// `None` for Trainers and Energy cards.
+    pub energy: Option<char>,
+    /// Card kind as listed: "Basic", "Stage 1", "Item", "Supporter", …
+    pub kind: String,
+    pub rarity: String,
+    /// Set release date as yyyymmdd, 0 when unknown.
+    pub release: u32,
+    /// National Pokédex number, when the card is a Pokémon we recognise.
+    pub dex: Option<u16>,
     /// Candidate image URLs, best quality first.
     pub image_urls: Vec<String>,
 }
@@ -25,6 +41,16 @@ impl Card {
             Err(_) => self.number.clone(),
         }
     }
+
+    /// Stable identity across sorting and set combinations.
+    pub fn key(&self) -> String {
+        format!("{}/{}", self.set_code, self.number)
+    }
+
+    /// Short label for lists and logs, e.g. "DLR 001 Heracross".
+    pub fn label(&self) -> String {
+        format!("{} {} {}", self.set_code, self.display_number(), self.name)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -34,13 +60,133 @@ pub struct CardSet {
     pub cards: Vec<Card>,
 }
 
+/// One row of the Limitless sets table.
+#[derive(Clone, Debug)]
+pub struct SetInfo {
+    pub code: String,
+    pub name: String,
+    /// Era heading, e.g. "Scarlet & Violet".
+    pub era: String,
+    /// yyyymmdd. Promo sets have no date on the site; they get the newest
+    /// date in their era so they sort at the end of it.
+    pub release: u32,
+    /// True when the site listed no date (promo collections).
+    pub undated: bool,
+    pub count: usize,
+}
+
+impl SetInfo {
+    pub fn url(&self) -> String {
+        format!("{BASE}/cards/{}", self.code)
+    }
+
+    /// "06 Nov 2026" style date for display.
+    pub fn date_label(&self) -> String {
+        if self.undated || self.release == 0 {
+            return String::new();
+        }
+        const MONTHS: [&str; 12] =
+            ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        let (y, m, d) = (self.release / 10000, (self.release / 100) % 100, self.release % 100);
+        format!("{d:02} {} {y}", MONTHS[(m as usize).clamp(1, 12) - 1])
+    }
+}
+
 pub fn client() -> Result<Client> {
     Ok(Client::builder()
-        .user_agent("Mozilla/5.0 (compatible; PokemonInserts/0.1)")
+        .user_agent("Mozilla/5.0 (compatible; PokemonInserts/0.3)")
         .timeout(Duration::from_secs(30))
         .build()?)
 }
 
+fn sel(s: &str) -> Selector {
+    Selector::parse(s).expect("valid selector")
+}
+
+fn text_of(el: ElementRef) -> String {
+    el.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Parses "06 Nov 26" into yyyymmdd.
+fn parse_date(s: &str) -> Option<u32> {
+    let mut it = s.split_whitespace();
+    let d: u32 = it.next()?.parse().ok()?;
+    let mon = it.next()?.to_ascii_lowercase();
+    let yy: u32 = it.next()?.parse().ok()?;
+    const MONTHS: [&str; 12] =
+        ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let m = MONTHS.iter().position(|x| mon.starts_with(x))? as u32 + 1;
+    let y = match yy {
+        0..=89 => 2000 + yy,
+        90..=99 => 1900 + yy,
+        _ => yy,
+    };
+    Some(y * 10000 + m * 100 + d)
+}
+
+/// Fetches the list of all sets, newest era first, as shown on the site.
+pub fn fetch_set_list(client: &Client) -> Result<Vec<SetInfo>> {
+    let html = client.get(format!("{BASE}/cards")).send()?.error_for_status()?.text()?;
+    parse_set_list(&html)
+}
+
+pub fn parse_set_list(html: &str) -> Result<Vec<SetInfo>> {
+    let doc = Html::parse_document(html);
+    let row_sel = sel("table.sets-table tr");
+    let heading_sel = sel("th.sub-heading");
+    let td_sel = sel("td");
+    let code_sel = sel("span.code");
+
+    let mut era = String::new();
+    let mut sets: Vec<SetInfo> = Vec::new();
+    for row in doc.select(&row_sel) {
+        if let Some(h) = row.select(&heading_sel).next() {
+            era = text_of(h);
+            continue;
+        }
+        let tds: Vec<_> = row.select(&td_sel).collect();
+        if tds.len() < 3 {
+            continue;
+        }
+        let Some(code_el) = tds[0].select(&code_sel).next() else { continue };
+        let code = text_of(code_el);
+        let full = text_of(tds[0]);
+        let name = full.strip_suffix(&code).unwrap_or(&full).trim().to_string();
+        let date = parse_date(&text_of(tds[1]));
+        let count = text_of(tds[2])
+            .split_whitespace()
+            .next()
+            .and_then(|n| n.replace(',', "").parse().ok())
+            .unwrap_or(0);
+        sets.push(SetInfo {
+            code,
+            name,
+            era: era.clone(),
+            release: date.unwrap_or(0),
+            undated: date.is_none(),
+            count,
+        });
+    }
+    if sets.is_empty() {
+        bail!("Couldn't read the set list from Limitless TCG.");
+    }
+    // Undated promo sets take the newest date in their era.
+    let eras: Vec<String> = sets.iter().map(|s| s.era.clone()).collect();
+    for i in 0..sets.len() {
+        if sets[i].undated {
+            sets[i].release = sets
+                .iter()
+                .zip(&eras)
+                .filter(|(_, e)| **e == eras[i])
+                .map(|(s, _)| s.release)
+                .max()
+                .unwrap_or(0);
+        }
+    }
+    Ok(sets)
+}
+
+/// Fetches all cards on a Limitless set or search URL (forced to list view).
 pub fn fetch_set(client: &Client, input_url: &str) -> Result<CardSet> {
     let mut url = Url::parse(input_url.trim()).context("That doesn't look like a valid URL")?;
     if !url.host_str().unwrap_or("").ends_with("limitlesstcg.com") {
@@ -61,17 +207,22 @@ pub fn fetch_set(client: &Client, input_url: &str) -> Result<CardSet> {
         .to_uppercase();
 
     let html = client.get(url.clone()).send()?.error_for_status()?.text()?;
-    let doc = Html::parse_document(&html);
+    let (title, cards) = parse_card_list(&html, &code)?;
+    Ok(CardSet { code, title, cards })
+}
 
+pub fn parse_card_list(html: &str, fallback_code: &str) -> Result<(String, Vec<Card>)> {
+    let doc = Html::parse_document(html);
     let title = doc
-        .select(&Selector::parse("title").unwrap())
+        .select(&sel("title"))
         .next()
         .map(|t| t.text().collect::<String>())
         .map(|t| t.split(" – ").next().unwrap_or(&t).trim().to_string())
-        .unwrap_or_else(|| code.clone());
+        .unwrap_or_else(|| fallback_code.to_string());
 
-    let row_sel = Selector::parse("table.card-list tr[data-hover]").unwrap();
-    let td_sel = Selector::parse("td").unwrap();
+    let row_sel = sel("table.card-list tr[data-hover]");
+    let td_sel = sel("td");
+    let symbol_sel = sel(".ptcg-symbol");
 
     let mut cards = Vec::new();
     for row in doc.select(&row_sel) {
@@ -80,18 +231,44 @@ pub fn fetch_set(client: &Client, input_url: &str) -> Result<CardSet> {
         if tds.len() < 3 {
             continue;
         }
-        let text = |i: usize| tds[i].text().collect::<String>().trim().to_string();
-        let (number, name) = (text(1), text(2));
+        let (number, name) = (text_of(tds[1]), text_of(tds[2]));
         if number.is_empty() || hover.is_empty() {
             continue;
         }
-        cards.push(Card { number, name, image_urls: image_candidates(hover) });
+        let set_code = Some(text_of(tds[0]))
+            .filter(|c| !c.is_empty() && !c.contains(' '))
+            .unwrap_or_else(|| fallback_code.to_string());
+        let (energy, kind) = match tds.get(3) {
+            Some(td) => {
+                let energy = td.select(&symbol_sel).next().and_then(|s| text_of(s).chars().next());
+                let full = text_of(*td);
+                let kind = match energy {
+                    Some(_) => full.get(1..).unwrap_or("").trim().to_string(),
+                    None => full,
+                };
+                (energy, kind)
+            }
+            None => (None, String::new()),
+        };
+        let rarity = tds.get(4).map(|td| text_of(*td)).unwrap_or_default();
+        let dex = energy.and_then(|_| crate::dex::lookup(&name));
+        cards.push(Card {
+            set_code,
+            number,
+            name,
+            energy,
+            kind,
+            rarity,
+            release: 0,
+            dex,
+            image_urls: image_candidates(hover),
+        });
     }
 
     if cards.is_empty() {
         bail!("No cards found on that page. Is it a Limitless TCG set or search URL?");
     }
-    Ok(CardSet { code, title, cards })
+    Ok((title, cards))
 }
 
 /// The list view links tiny `_XS` thumbnails; prefer the large scan.
@@ -115,4 +292,64 @@ pub fn download_image(client: &Client, card: &Card) -> Result<DynamicImage> {
         }
     }
     Err(last_err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_dates() {
+        assert_eq!(parse_date("06 Nov 26"), Some(20261106));
+        assert_eq!(parse_date("09 Jan 99"), Some(19990109));
+        assert_eq!(parse_date(""), None);
+    }
+
+    #[test]
+    fn parses_set_table() {
+        let html = r#"<table class="data-table sets-table striped"><tbody>
+            <tr><th>Name</th></tr>
+            <tr><th class="sub-heading" colspan="5">Mega</th></tr>
+            <tr><td><a href="/cards/DLR"><img class="set" alt="DLR"> Delta Reign <span class="code annotation">DLR</span></a></td>
+                <td><a>06 Nov 26</a></td><td><a>141 <span>20.57%</span></a></td></tr>
+            <tr><td><a href="/cards/MEP"><img alt="MEP"> Mega Promos <span class="code annotation">MEP</span></a></td>
+                <td><a></a></td><td><a>117 <span>38.46%</span></a></td></tr>
+            <tr><th class="sub-heading" colspan="5">Scarlet &amp; Violet</th></tr>
+            <tr><td><a> Scarlet &amp; Violet <span class="code annotation">SVI</span></a></td>
+                <td><a>31 Mar 23</a></td><td><a>258</a></td></tr>
+            </tbody></table>"#;
+        let sets = parse_set_list(html).unwrap();
+        assert_eq!(sets.len(), 3);
+        assert_eq!(sets[0].code, "DLR");
+        assert_eq!(sets[0].name, "Delta Reign");
+        assert_eq!(sets[0].era, "Mega");
+        assert_eq!(sets[0].count, 141);
+        assert!(sets[1].undated);
+        assert_eq!(sets[1].release, 20261106);
+        assert_eq!(sets[2].name, "Scarlet & Violet");
+        assert_eq!(sets[2].era, "Scarlet & Violet");
+    }
+
+    #[test]
+    fn parses_card_rows() {
+        let html = r#"<title>Delta Reign – Limitless</title><table class="data-table card-list"><tbody>
+            <tr data-hover="https://x/DLR_001_R_EN_XS.png">
+              <td><span class="card-set">DLR</span></td><td><a>1</a></td><td><a>Heracross</a></td>
+              <td><a><span class="ptcg-symbol">G</span> Basic</a></td><td><a> Common </a></td></tr>
+            <tr data-hover="https://x/DLR_120_R_EN_XS.png">
+              <td><span class="card-set">DLR</span></td><td><a>120</a></td><td><a>Boss&#039;s Orders</a></td>
+              <td><a>Supporter</a></td><td><a>Uncommon</a></td></tr>
+            </tbody></table>"#;
+        let (title, cards) = parse_card_list(html, "X").unwrap();
+        assert_eq!(title, "Delta Reign");
+        assert_eq!(cards[0].energy, Some('G'));
+        assert_eq!(cards[0].kind, "Basic");
+        assert_eq!(cards[0].rarity, "Common");
+        assert_eq!(cards[0].dex, Some(214));
+        assert_eq!(cards[0].image_urls[0], "https://x/DLR_001_R_EN_LG.png");
+        assert_eq!(cards[1].energy, None);
+        assert_eq!(cards[1].kind, "Supporter");
+        assert_eq!(cards[1].name, "Boss's Orders");
+        assert_eq!(cards[1].dex, None);
+    }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "pokemon-inserts"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Desktop app that turns a Limitless TCG set into printable binder inserts"
 
@@ -15,6 +15,7 @@ rfd = "0.15"
 open = "5"
 dirs = "5"
 anyhow = "1"
+miniz_oxide = "0.8"
 
 [profile.release]
 opt-level = 3
