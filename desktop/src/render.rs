@@ -24,12 +24,42 @@ pub enum Style {
     PrinterFriendly,
 }
 
+/// How the set is labelled near the bottom of the insert.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SetLabel {
+    /// "JTG"
+    Code,
+    /// "Journey Together"
+    Name,
+    /// "JTG - Journey Together"
+    Both,
+}
+
+impl SetLabel {
+    pub fn text(self, card: &Card) -> String {
+        match self {
+            SetLabel::Code => card.set_code.clone(),
+            SetLabel::Name => card.set_name.clone(),
+            SetLabel::Both if card.set_name == card.set_code => card.set_code.clone(),
+            SetLabel::Both => format!("{} - {}", card.set_code, card.set_name),
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct RenderSettings {
     pub style: Style,
     /// Blur strength (Gaussian sigma at 300 DPI). Art style only.
     pub blur: f32,
     pub show_name: bool,
+    pub show_set: bool,
+    pub set_label: SetLabel,
+}
+
+impl Default for RenderSettings {
+    fn default() -> Self {
+        Self { style: Style::Art, blur: 20.0, show_name: false, show_set: false, set_label: SetLabel::Code }
+    }
 }
 
 /// How the insert is cut.
@@ -97,6 +127,9 @@ pub fn render(
             if s.show_name {
                 draw_name(&mut img, &card.name, tw, at(0.62), scale, WHITE, Some((INK, 3.5 * scale)));
             }
+            if s.show_set {
+                draw_set(&mut img, &s.set_label.text(card), tw, off + th - 80.0 * scale, scale, WHITE, Some((INK, 2.5 * scale)));
+            }
         }
         Style::PrinterFriendly => {
             let num = Line::new(&number, &[&f.pokemon, &f.sans], 190.0 * scale);
@@ -105,8 +138,9 @@ pub fn render(
             if s.show_name {
                 draw_name(&mut img, &card.name, tw, at(0.62), scale, INK, None);
             }
-            let code = Line::new(&card.set_code, &[&f.sans], 32.0 * scale);
-            code.draw_centered(&mut img, cx, off + th - 75.0 * scale, [130, 130, 130], None);
+            if s.show_set {
+                draw_set(&mut img, &s.set_label.text(card), tw, off + th - 80.0 * scale, scale, [110, 110, 110], None);
+            }
         }
     }
 
@@ -140,6 +174,27 @@ fn draw_name(
     let n = lines.len() as f32;
     for (i, line) in lines.iter().enumerate() {
         let y = cy + (i as f32 - (n - 1.0) / 2.0) * spacing;
+        line.draw_centered(img, img.width() as f32 / 2.0, y, fill, stroke);
+    }
+}
+
+/// Set label near the bottom: one line, shrunk to fit (two lines for long names).
+fn draw_set(
+    img: &mut RgbaImage,
+    text: &str,
+    trim_w: f32,
+    cy: f32,
+    scale: f32,
+    fill: [u8; 3],
+    stroke: Option<([u8; 3], f32)>,
+) {
+    let f = fonts();
+    let (lines, px) = fit_lines(text, &[&f.sans], 36.0 * scale, 22.0 * scale, trim_w * 0.78, 2);
+    let spacing = px * 1.2;
+    let n = lines.len() as f32;
+    for (i, line) in lines.iter().enumerate() {
+        // Grow upwards so the last line stays clear of the bottom edge.
+        let y = cy - (n - 1.0 - i as f32) * spacing;
         line.draw_centered(img, img.width() as f32 / 2.0, y, fill, stroke);
     }
 }

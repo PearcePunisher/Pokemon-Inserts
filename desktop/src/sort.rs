@@ -145,6 +145,7 @@ mod tests {
     fn card(set: &str, release: u32, number: &str, name: &str, energy: Option<char>, dex: Option<u16>) -> Card {
         Card {
             set_code: set.into(),
+            set_name: set.into(),
             number: number.into(),
             name: name.into(),
             energy,

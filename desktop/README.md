@@ -11,6 +11,9 @@ app with no Python required.
 - You can also **Add** any Limitless URL, such as a set page or a search
   (`https://limitlesstcg.com/cards?q=pikachu`). Sets and URLs are combined into
   one job, and duplicate cards are removed.
+- If you change the selection after loading, a banner asks you to **Update cards**
+  or **Revert selection**. Exporting is disabled until you do, so the PDF always
+  matches the sets shown at the top.
 
 ## Order
 
@@ -29,6 +32,9 @@ app with no Python required.
 - **Printer-friendly** is a white insert with an outline, the number, the card
   name and the set code. It uses very little ink.
 - **Show card name** adds the name under the number.
+- **Show set name** adds the set near the bottom of the insert, as an
+  **Abbreviation** (`JTG`), the **Full name** (`Journey Together`) or **Both**
+  (`JTG - Journey Together`).
 
 ## Printing
 
@@ -37,10 +43,18 @@ app with no Python required.
     becomes one 9-pocket binder page: cards 1–9 on the front, 10–18 on the back.
     Print **double-sided, flip on long edge** at **100% / actual size**, and put
     each insert in the same pocket position it had on the sheet.
-- **Print shop: imposed sheets:** square-cut cards with **1/8″ bleed**, placed
-  bleed-to-bleed (the gutters get double-cut) on Letter, Legal, Tabloid,
-  12 × 18, 13 × 19, A4, A3 or SRA3. The orientation that fits the most cards is
-  chosen for you (12 × 18 = 16-up, 13 × 19 = 18-up). Optional marks:
+- **Print shop: imposed sheets:** square-cut cards with **1/8″ bleed** on Letter,
+  Legal, Tabloid, 12 × 18, 13 × 19, A4, A3 or SRA3. The orientation that fits the
+  most cards is chosen for you. Two layouts:
+  - **With gutters** (default): cards are placed bleed-to-bleed, and each gutter is
+    cut twice, so every card keeps its own bleed. 12 × 18 fits 16 cards.
+  - **No gutters (shared cuts):** neighbouring cards share a trim line, so the
+    line between them is a single cut. That means fewer cuts and often more cards
+    per sheet (12 × 18 fits 18). Bleed stays on the outside edges of the grid.
+    Cutting must be accurate.
+  - **Also export a version with/without gutters** writes both PDFs in one go.
+
+  Optional marks:
   - crop marks at every trim line, outside the bleed;
   - registration targets at the four corners;
   - a CMYK color bar (solids, overprints, 50% tints, K ramp);
@@ -48,6 +62,8 @@ app with no Python required.
 - **Print shop: one card per page:** each page is 2.75 × 3.75″ (2.5 × 3.5″ trim +
   1/8″ bleed) with **TrimBox** and **BleedBox** set. This is what online card
   printers usually want. Crop marks are optional.
+- **Print shop: full package:** one export writes three PDFs: imposed sheets with
+  gutters, imposed sheets without gutters, and one card per page.
 
 Print-shop PDFs embed the card art as sRGB-tagged (ICC-based) images with an
 sRGB output intent, and are marked as not trapped. The printer's RIP does the
@@ -57,8 +73,10 @@ PDF/X-1a or X-4, run them through their preflight or Acrobat's PDF/X export.
 
 ## Files
 
-- **Also save each insert as a PNG** writes the individual images (with bleed
-  in print-shop modes) next to the PDF.
+- **Also save each insert as a PNG** (off by default) writes the individual
+  images (with bleed in print-shop modes) next to the PDF.
+- When an export finishes, a dialog lists the files, with **Show in Finder /
+  File Explorer** (the file is selected) and **Open** buttons.
 - Output goes to `Documents/Pokemon Inserts/<SETS>/` by default. Use **Change…** to
   pick another folder.
 
@@ -85,7 +103,7 @@ cargo run --release -- https://limitlesstcg.com/cards/DLR    # start with a set 
 Bump `version` in `Cargo.toml`, commit, then tag and push:
 
 ```bash
-git tag v0.3.0 && git push origin v0.3.0
+git tag v0.4.0 && git push origin v0.4.0
 ```
 
 The **Release** GitHub Action builds the universal `.dmg` and the Windows

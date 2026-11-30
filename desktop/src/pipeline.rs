@@ -22,7 +22,8 @@ pub enum Msg {
     PreviewArt(String, Result<Arc<DynamicImage>, String>),
     Progress { done: usize, total: usize },
     Log(String),
-    Finished(Result<PathBuf, String>),
+    /// The PDFs written (one, or several for a print package).
+    Finished(Result<Vec<PathBuf>, String>),
 }
 
 #[derive(Clone)]
@@ -48,9 +49,10 @@ pub fn load_set_list(n: Notifier) {
     });
 }
 
-/// Loads several sets/URLs in parallel. `release` maps set codes to release
-/// dates (from the set list) so cards can be ordered by set age.
-pub fn load_sets(urls: Vec<String>, release: HashMap<String, u32>, n: Notifier) {
+/// Loads several sets/URLs in parallel. `info` maps set codes to
+/// (release date, full name) from the set list, so cards can be ordered by
+/// set age and labelled with their set name.
+pub fn load_sets(urls: Vec<String>, info: HashMap<String, (u32, String)>, n: Notifier) {
     std::thread::spawn(move || {
         let client = match scrape::client() {
             Ok(c) => c,
@@ -76,7 +78,12 @@ pub fn load_sets(urls: Vec<String>, release: HashMap<String, u32>, n: Notifier) 
             match r {
                 Ok(mut set) => {
                     for c in &mut set.cards {
-                        c.release = release.get(&c.set_code).copied().unwrap_or(0);
+                        if let Some((release, name)) = info.get(&c.set_code) {
+                            c.release = *release;
+                            if c.set_name == c.set_code {
+                                c.set_name = name.clone();
+                            }
+                        }
                     }
                     sets.push(set);
                 }
@@ -134,20 +141,20 @@ impl Job {
         }
     }
 
-    pub fn pdf_name(&self) -> String {
+    pub fn pdf_name(&self, o: &pdf::Options) -> String {
         let style = match self.settings.style {
             Style::Art => "",
             Style::PrinterFriendly => "_printer-friendly",
         };
-        let o = &self.options;
         let mode = match o.mode {
             Mode::Home if o.duplex() => "_double-sided".to_string(),
             Mode::Home => String::new(),
             Mode::Sheets => {
                 let paper = pdf::PAPERS[o.paper].name.split(" (").next().unwrap_or("sheet");
-                format!("_print-ready_{}", paper.replace(" × ", "x").replace(' ', ""))
+                let gutter = if o.no_gutter { "_no-gutter" } else { "" };
+                format!("_print-ready_{}{gutter}", paper.replace(" × ", "x").replace(' ', ""))
             }
-            Mode::PerCard => "_print-ready_per-card".to_string(),
+            Mode::PerCard | Mode::Package => "_print-ready_per-card".to_string(),
         };
         let stack = if o.stacked() { "_cut-stack" } else { "" };
         format!("{}_inserts{style}{mode}{stack}.pdf", self.name)
@@ -180,7 +187,7 @@ fn today() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn run(job: &Job, cache: &ImageCache, n: &Notifier) -> anyhow::Result<PathBuf> {
+fn run(job: &Job, cache: &ImageCache, n: &Notifier) -> anyhow::Result<Vec<PathBuf>> {
     let total = job.cards.len();
     let out_dir = job.out_dir();
     let png_dir = out_dir.join("inserts");
@@ -254,47 +261,51 @@ fn run(job: &Job, cache: &ImageCache, n: &Notifier) -> anyhow::Result<PathBuf> {
     if ok == 0 {
         anyhow::bail!("No inserts could be created.");
     }
-    n.send(Msg::Log("Building PDF…".into()));
     let (img_w, img_h) = frame.size();
-    let o = job.options;
-    let geo = pdf::geometry(&o);
     let date = today();
-    let slug = |page: usize, pages: usize| {
-        let stack = if o.stacked() { " · cut & stack order" } else { "" };
-        format!(
-            "{} · sheet {} of {} · {}-up · trim 2.5 × 3.5 in, bleed 0.125 in · print at 100%{stack} · {date}",
-            job.title,
-            page + 1,
-            pages,
-            geo.per_page(),
-        )
-    };
-    let bytes = pdf::build(&pdf::Document {
-        jpegs: &jpegs,
-        img_w,
-        img_h,
-        options: o,
-        title: format!("{} inserts", job.title),
-        slug: &slug,
-    });
-    let pdf_path = out_dir.join(job.pdf_name());
-    std::fs::write(&pdf_path, bytes)?;
+    let mut written = Vec::new();
+    for o in job.options.variants() {
+        n.send(Msg::Log(format!("Building {}…", job.pdf_name(&o))));
+        let geo = pdf::geometry(&o);
+        let slug = |page: usize, pages: usize| {
+            let stack = if o.stacked() { " · cut & stack order" } else { "" };
+            let gutter = if o.no_gutter { "shared cuts" } else { "double-cut gutters" };
+            format!(
+                "{} · sheet {} of {} · {}-up, {gutter} · trim 2.5 × 3.5 in, bleed 0.125 in · print at 100%{stack} · {date}",
+                job.title,
+                page + 1,
+                pages,
+                geo.per_page(),
+            )
+        };
+        let bytes = pdf::build(&pdf::Document {
+            jpegs: &jpegs,
+            img_w,
+            img_h,
+            options: o,
+            title: format!("{} inserts", job.title),
+            slug: &slug,
+        });
+        let pdf_path = out_dir.join(job.pdf_name(&o));
+        std::fs::write(&pdf_path, bytes)?;
 
-    let pages = pdf::layout(total, geo.per_page(), o.duplex(), o.stacked()).len();
-    let summary = match o.mode {
-        Mode::Home if o.duplex() => {
-            format!("{pages} pages ({} sheets, print double-sided, flip on long edge)", pages / 2)
-        }
-        Mode::Home => format!("{pages} pages"),
-        Mode::Sheets => format!(
-            "{pages} sheets on {}, {}-up",
-            pdf::PAPERS[o.paper].name,
-            geo.per_page()
-        ),
-        Mode::PerCard => format!("{pages} pages, one card each, with 1/8\" bleed"),
-    };
-    n.send(Msg::Log(format!("Done: {ok}/{total} inserts, {summary}.")));
-    if o.stacked() {
+        let pages = pdf::layout(total, geo.per_page(), o.duplex(), o.stacked()).len();
+        let summary = match o.mode {
+            Mode::Home if o.duplex() => {
+                format!("{pages} pages ({} sheets, print double-sided, flip on long edge)", pages / 2)
+            }
+            Mode::Home => format!("{pages} pages"),
+            Mode::Sheets | Mode::Package => {
+                let gutter = if o.no_gutter { "no gutter" } else { "with gutters" };
+                format!("{pages} sheets on {}, {}-up, {gutter}", pdf::PAPERS[o.paper].name, geo.per_page())
+            }
+            Mode::PerCard => format!("{pages} pages, one card each, with 1/8\" bleed"),
+        };
+        n.send(Msg::Log(format!("  {summary}")));
+        written.push(pdf_path);
+    }
+    n.send(Msg::Log(format!("Done: {ok}/{total} inserts, {} PDF{}.", written.len(), if written.len() == 1 { "" } else { "s" })));
+    if job.options.stacked() {
         n.send(Msg::Log(
             "Cut & stack: keep sheets in order, cut the whole stack, then stack the piles \
              left-to-right, top-to-bottom (first pile on top)."
@@ -304,7 +315,7 @@ fn run(job: &Job, cache: &ImageCache, n: &Notifier) -> anyhow::Result<PathBuf> {
     if job.save_pngs {
         n.send(Msg::Log(format!("PNG images saved in {}", png_dir.display())));
     }
-    Ok(pdf_path)
+    Ok(written)
 }
 
 #[cfg(test)]
@@ -338,8 +349,9 @@ mod tests {
             pdf::Options { mode: Mode::Home, ..Default::default() },
             pdf::Options { mode: Mode::Home, double_sided: true, ..Default::default() },
             pdf::Options { mode: Mode::Home, cut_stack: true, ..Default::default() },
-            pdf::Options { mode: Mode::Sheets, cut_stack: true, ..Default::default() },
+            pdf::Options { mode: Mode::Sheets, cut_stack: true, both_gutters: true, ..Default::default() },
             pdf::Options { mode: Mode::PerCard, ..Default::default() },
+            pdf::Options { mode: Mode::Package, ..Default::default() },
         ];
         for style in [Style::Art, Style::PrinterFriendly] {
             for options in modes {
@@ -347,13 +359,20 @@ mod tests {
                     cards: cards.clone(),
                     name: "MEE+DLR".into(),
                     title: "Mega Evolution Energy + Delta Reign".into(),
-                    settings: RenderSettings { style, blur: 20.0, show_name: true },
+                    settings: RenderSettings {
+                        style,
+                        show_name: true,
+                        show_set: true,
+                        set_label: crate::render::SetLabel::Both,
+                        ..Default::default()
+                    },
                     options,
                     save_pngs: false,
                     out_root: out_root.clone(),
                 };
-                let pdf = run(&job, &cache, &n).unwrap();
-                assert!(pdf.exists());
+                let pdfs = run(&job, &cache, &n).unwrap();
+                assert_eq!(pdfs.len(), options.variants().len());
+                assert!(pdfs.iter().all(|p| p.exists()));
             }
         }
         for m in rx.try_iter() {

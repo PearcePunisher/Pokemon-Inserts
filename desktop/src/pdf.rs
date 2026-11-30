@@ -51,6 +51,9 @@ pub enum Mode {
     Home,
     Sheets,
     PerCard,
+    /// Sheets with and without gutters, plus one card per page (three PDFs).
+    /// Previews as Sheets.
+    Package,
 }
 
 pub struct Paper {
@@ -108,6 +111,11 @@ pub struct Options {
     pub cut_stack: bool,
     /// Sheets: index into `PAPERS`.
     pub paper: usize,
+    /// Sheets: cards share trim lines (one cut between neighbours) instead of
+    /// each card keeping its own bleed in a double-cut gutter.
+    pub no_gutter: bool,
+    /// Sheets: also export the version with the other gutter setting.
+    pub both_gutters: bool,
     /// Sheets: all marks. PerCard: crop marks only.
     pub marks: Marks,
 }
@@ -120,6 +128,8 @@ impl Default for Options {
             spacing: Spacing::default(),
             cut_stack: false,
             paper: DEFAULT_PAPER,
+            no_gutter: false,
+            both_gutters: false,
             marks: Marks::default(),
         }
     }
@@ -138,6 +148,19 @@ impl Options {
     pub fn stacked(&self) -> bool {
         self.cut_stack && !self.duplex() && self.mode != Mode::PerCard
     }
+
+    /// The PDFs one export produces.
+    pub fn variants(&self) -> Vec<Options> {
+        let with = |mode: Mode, no_gutter: bool| Options { mode, no_gutter, both_gutters: false, ..*self };
+        match self.mode {
+            Mode::Home | Mode::PerCard => vec![*self],
+            Mode::Sheets if self.both_gutters => {
+                vec![with(Mode::Sheets, self.no_gutter), with(Mode::Sheets, !self.no_gutter)]
+            }
+            Mode::Sheets => vec![*self],
+            Mode::Package => vec![with(Mode::Sheets, false), with(Mode::Sheets, true), with(Mode::PerCard, false)],
+        }
+    }
 }
 
 /// Where one card goes on a page.
@@ -147,6 +170,9 @@ pub struct Cell {
     pub image: Rect4,
     /// The finished card edge.
     pub trim: Rect4,
+    /// The part of `image` that is drawn. Equals `image` except on
+    /// gutterless sheets, where bleed only shows on the outside of the grid.
+    pub clip: Rect4,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -215,16 +241,27 @@ pub fn home_cells(spacing: Spacing) -> Vec<Cell> {
         .map(|cell| {
             let (r, c) = (cell / COLS, cell % COLS);
             let rect = [left + c as f32 * (TRIM_W + gx), top + r as f32 * (TRIM_H + gy), TRIM_W, TRIM_H];
-            Cell { image: rect, trim: rect }
+            Cell { image: rect, trim: rect, clip: rect }
         })
         .collect()
 }
 
+/// Distance between neighbouring cards' trim edges.
+fn pitch(no_gutter: bool) -> (f32, f32) {
+    if no_gutter {
+        (TRIM_W, TRIM_H)
+    } else {
+        (TRIM_W + 2.0 * BLEED, TRIM_H + 2.0 * BLEED)
+    }
+}
+
 /// How many bled cards fit on a page of `w` x `h` with room for marks.
-fn sheet_fit(w: f32, h: f32) -> (usize, usize) {
-    let (pw, ph) = (TRIM_W + 2.0 * BLEED, TRIM_H + 2.0 * BLEED);
-    let cols = ((w - 2.0 * SHEET_MARGIN) / pw).floor().max(0.0) as usize;
-    let rows = ((h - SHEET_MARGIN - SHEET_BOTTOM) / ph).floor().max(0.0) as usize;
+fn sheet_fit(w: f32, h: f32, no_gutter: bool) -> (usize, usize) {
+    let (pw, ph) = pitch(no_gutter);
+    // The grid is n pitches plus whatever bleed sticks out past the pitch.
+    let (ew, eh) = (TRIM_W + 2.0 * BLEED - pw, TRIM_H + 2.0 * BLEED - ph);
+    let cols = ((w - 2.0 * SHEET_MARGIN - ew) / pw).floor().max(0.0) as usize;
+    let rows = ((h - SHEET_MARGIN - SHEET_BOTTOM - eh) / ph).floor().max(0.0) as usize;
     (cols, rows)
 }
 
@@ -240,7 +277,7 @@ pub fn geometry(o: &Options) -> Geometry {
             slug: None,
             boxes: None,
         },
-        Mode::Sheets => sheet_geometry(&PAPERS[o.paper.min(PAPERS.len() - 1)], o.marks),
+        Mode::Sheets | Mode::Package => sheet_geometry(&PAPERS[o.paper.min(PAPERS.len() - 1)], o.marks, o.no_gutter),
         Mode::PerCard => {
             let margin = if o.marks.crop { MARK_OFFSET + MARK_LEN + 6.0 } else { 0.0 };
             let image = [margin, margin, TRIM_W + 2.0 * BLEED, TRIM_H + 2.0 * BLEED];
@@ -255,7 +292,7 @@ pub fn geometry(o: &Options) -> Geometry {
                 page_h: image[3] + 2.0 * margin,
                 cols: 1,
                 rows: 1,
-                cells: vec![Cell { image, trim }],
+                cells: vec![Cell { image, trim, clip: image }],
                 marks,
                 slug: None,
                 boxes: Some((trim, image)),
@@ -264,42 +301,59 @@ pub fn geometry(o: &Options) -> Geometry {
     }
 }
 
-fn sheet_geometry(paper: &Paper, m: Marks) -> Geometry {
+fn sheet_geometry(paper: &Paper, m: Marks, no_gutter: bool) -> Geometry {
     // Use whichever orientation fits more cards (portrait on a tie).
-    let (pc, pr) = sheet_fit(paper.w, paper.h);
-    let (lc, lr) = sheet_fit(paper.h, paper.w);
+    let (pc, pr) = sheet_fit(paper.w, paper.h, no_gutter);
+    let (lc, lr) = sheet_fit(paper.h, paper.w, no_gutter);
     let (w, h, cols, rows) =
         if lc * lr > pc * pr { (paper.h, paper.w, lc, lr) } else { (paper.w, paper.h, pc, pr) };
-    let (pw, ph) = (TRIM_W + 2.0 * BLEED, TRIM_H + 2.0 * BLEED);
-    let (grid_w, grid_h) = (cols as f32 * pw, rows as f32 * ph);
+    let (pw, ph) = pitch(no_gutter);
+    let (cw, ch) = (TRIM_W + 2.0 * BLEED, TRIM_H + 2.0 * BLEED);
+    // Outer bleed edge of the whole grid.
+    let (grid_w, grid_h) = ((cols - 1) as f32 * pw + cw, (rows - 1) as f32 * ph + ch);
     let left = (w - grid_w) / 2.0;
     let top = SHEET_MARGIN + (h - SHEET_MARGIN - SHEET_BOTTOM - grid_h) / 2.0;
     let bottom = top + grid_h;
 
-    // Cards abut bleed-to-bleed: each gutter is two bleeds wide and gets
-    // cut twice, so every card keeps its full bleed.
+    // With gutters, cards abut bleed-to-bleed: each gutter is two bleeds wide
+    // and gets cut twice, so every card keeps its full bleed. Without, cards
+    // share trim lines and each image is clipped to its own trim except on
+    // the outside of the grid.
     let cells: Vec<Cell> = (0..rows * cols)
         .map(|i| {
             let (r, c) = (i / cols, i % cols);
-            let image = [left + c as f32 * pw, top + r as f32 * ph, pw, ph];
-            Cell { image, trim: inset(image, BLEED) }
+            let image = [left + c as f32 * pw, top + r as f32 * ph, cw, ch];
+            let trim = inset(image, BLEED);
+            let clip = if no_gutter {
+                let x0 = if c == 0 { image[0] } else { trim[0] };
+                let y0 = if r == 0 { image[1] } else { trim[1] };
+                let x1 = if c == cols - 1 { image[0] + cw } else { trim[0] + TRIM_W };
+                let y1 = if r == rows - 1 { image[1] + ch } else { trim[1] + TRIM_H };
+                [x0, y0, x1 - x0, y1 - y0]
+            } else {
+                image
+            };
+            Cell { image, trim, clip }
         })
         .collect();
 
     let mut marks = Vec::new();
     if m.crop {
-        let xs: Vec<f32> = (0..cols)
+        let mut xs: Vec<f32> = (0..cols)
             .flat_map(|c| {
                 let x = left + c as f32 * pw + BLEED;
                 [x, x + TRIM_W]
             })
             .collect();
-        let ys: Vec<f32> = (0..rows)
+        let mut ys: Vec<f32> = (0..rows)
             .flat_map(|r| {
                 let y = top + r as f32 * ph + BLEED;
                 [y, y + TRIM_H]
             })
             .collect();
+        // Shared trim lines (no gutter) get one mark, not two.
+        xs.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+        ys.dedup_by(|a, b| (*a - *b).abs() < 0.01);
         marks.extend(crop_marks([left, top, grid_w, grid_h], &xs, &ys));
     }
     if m.registration {
@@ -451,8 +505,14 @@ pub fn build(doc: &Document) -> Vec<u8> {
         for (cell, card) in cells.iter().enumerate() {
             let Some(id) = card.and_then(|c| image_ids[c]) else { continue };
             let [x, top, w, h] = geo.cells[cell].image;
+            let [cx, cy, cw, ch] = geo.cells[cell].clip;
             let name = format!("Im{cell}");
             content.save_state();
+            if geo.cells[cell].clip != geo.cells[cell].image {
+                content.rect(cx, ph - cy - ch, cw, ch);
+                content.clip_nonzero();
+                content.end_path();
+            }
             content.transform([w, 0.0, 0.0, h, x, ph - top - h]);
             content.x_object(Name(name.as_bytes()));
             content.restore_state();
@@ -674,6 +734,32 @@ mod tests {
         // 12x18 fits 16 cards.
         let g = geometry(&Options { mode: Mode::Sheets, paper: 3, ..Default::default() });
         assert_eq!((g.cols, g.rows), (4, 4));
+    }
+
+    #[test]
+    fn no_gutter_shares_cuts_and_clips_bleed() {
+        let o = Options { mode: Mode::Sheets, paper: 3, no_gutter: true, ..Default::default() };
+        let g = geometry(&o);
+        // Neighbouring trims touch.
+        assert!((g.cells[1].trim[0] - (g.cells[0].trim[0] + TRIM_W)).abs() < 1e-3);
+        // Interior edges clip at the trim; outer edges keep the bleed.
+        assert_eq!(g.cells[0].clip[0], g.cells[0].image[0]);
+        assert!((g.cells[0].clip[0] + g.cells[0].clip[2] - (g.cells[0].trim[0] + TRIM_W)).abs() < 1e-3);
+        // One vertical mark pair (top + bottom) per distinct trim line.
+        let vertical = g.marks.iter().filter(|m| matches!(m, Mark::Line { from, to } if from.0 == to.0)).count();
+        assert_eq!(vertical, 2 * (g.cols + 1));
+        // Clips never overlap.
+        for (i, a) in g.cells.iter().enumerate() {
+            for b in &g.cells[i + 1..] {
+                let ov_x = a.clip[0] + a.clip[2] - b.clip[0] > 0.01 && b.clip[0] + b.clip[2] - a.clip[0] > 0.01;
+                let ov_y = a.clip[1] + a.clip[3] - b.clip[1] > 0.01 && b.clip[1] + b.clip[3] - a.clip[1] > 0.01;
+                assert!(!(ov_x && ov_y));
+            }
+        }
+        // A package exports both gutter versions plus per-card.
+        let v = Options { mode: Mode::Package, ..Default::default() }.variants();
+        assert_eq!(v.iter().map(|o| (o.mode, o.no_gutter)).collect::<Vec<_>>(),
+            [(Mode::Sheets, false), (Mode::Sheets, true), (Mode::PerCard, false)]);
     }
 
     #[test]

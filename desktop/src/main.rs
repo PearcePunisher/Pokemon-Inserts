@@ -11,7 +11,7 @@ mod text;
 use eframe::egui::{self, Color32, RichText, TextureHandle, TextureOptions};
 use pdf::{Mark, Mode};
 use pipeline::{ImageCache, Job, Msg, Notifier};
-use render::{Frame, RenderSettings, Style};
+use render::{Frame, RenderSettings, SetLabel, Style};
 use scrape::{Card, CardSet, SetInfo};
 use sort::{SortBy, SortOptions};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -69,6 +69,10 @@ struct App {
     url_input: String,
 
     loaded: Vec<CardSet>,
+    /// The selection (set codes, URLs) behind `loaded`; compared with the
+    /// current selection to catch edits made after loading.
+    loaded_sources: Option<(BTreeSet<String>, Vec<String>)>,
+    requested_sources: Option<(BTreeSet<String>, Vec<String>)>,
     /// Cards from all loaded sets, in print order.
     cards: Vec<Card>,
     loading_set: bool,
@@ -94,7 +98,9 @@ struct App {
     generating: bool,
     progress: (usize, usize),
     log: Vec<(String, bool)>,
-    last_pdf: Option<PathBuf>,
+    last_pdfs: Vec<PathBuf>,
+    /// Show the "export finished" dialog.
+    done_dialog: bool,
 
     rx: Receiver<Msg>,
     notifier: Notifier,
@@ -117,12 +123,14 @@ impl App {
             urls: Vec::new(),
             url_input: String::new(),
             loaded: Vec::new(),
+            loaded_sources: None,
+            requested_sources: None,
             cards: Vec::new(),
             loading_set: false,
             sort: SortOptions::default(),
-            settings: RenderSettings { style: Style::Art, blur: 20.0, show_name: false },
+            settings: RenderSettings::default(),
             options: pdf::Options::default(),
-            save_pngs: true,
+            save_pngs: false,
             out_root,
             view: View::Insert,
             page_index: 0,
@@ -137,7 +145,8 @@ impl App {
             generating: false,
             progress: (0, 0),
             log: Vec::new(),
-            last_pdf: None,
+            last_pdfs: Vec::new(),
+            done_dialog: false,
             rx,
             notifier,
         }
@@ -145,6 +154,22 @@ impl App {
 
     fn busy(&self) -> bool {
         self.loading_set || self.generating
+    }
+
+    /// True when the set selection was edited after the cards were loaded,
+    /// so what's previewed/exported no longer matches the chips at the top.
+    fn sources_changed(&self) -> bool {
+        match &self.loaded_sources {
+            Some((sel, urls)) => *sel != self.selected || *urls != self.urls,
+            None => false,
+        }
+    }
+
+    fn revert_sources(&mut self) {
+        if let Some((sel, urls)) = self.loaded_sources.clone() {
+            self.selected = sel;
+            self.urls = urls;
+        }
     }
 
     fn log(&mut self, msg: impl Into<String>, is_error: bool) {
@@ -212,10 +237,12 @@ impl App {
             self.log("Choose at least one set (or add a Limitless URL) first.", true);
             return;
         }
-        let release: HashMap<String, u32> = self.set_infos().iter().map(|s| (s.code.clone(), s.release)).collect();
+        let info: HashMap<String, (u32, String)> =
+            self.set_infos().iter().map(|s| (s.code.clone(), (s.release, s.name.clone()))).collect();
+        self.requested_sources = Some((self.selected.clone(), self.urls.clone()));
         self.loading_set = true;
         self.log(format!("Loading {} source{}…", urls.len(), if urls.len() == 1 { "" } else { "s" }), false);
-        pipeline::load_sets(urls, release, self.notifier.clone());
+        pipeline::load_sets(urls, info, self.notifier.clone());
     }
 
     fn add_url(&mut self, url: String) {
@@ -234,11 +261,11 @@ impl App {
     }
 
     fn start_generate(&mut self) {
-        if self.cards.is_empty() {
+        if self.cards.is_empty() || self.sources_changed() {
             return;
         }
         self.generating = true;
-        self.last_pdf = None;
+        self.last_pdfs.clear();
         self.progress = (0, self.cards.len());
         let job = Job {
             cards: self.cards.clone(),
@@ -282,6 +309,7 @@ impl App {
                         self.log(format!("{unknown} Pokémon not matched to a Pokédex number (they sort last by Pokédex)."), false);
                     }
                     self.loaded = sets;
+                    self.loaded_sources = self.requested_sources.take();
                     self.cards = cards;
                     self.art_fetching.clear();
                     self.art_failed.clear();
@@ -289,11 +317,12 @@ impl App {
                     self.preview_key = None;
                     self.preview_tex = None;
                     self.page_index = 0;
-                    self.last_pdf = None;
+                    self.last_pdfs.clear();
                     self.resort();
                 }
                 Msg::SetsLoaded(Err(e)) => {
                     self.loading_set = false;
+                    self.requested_sources = None;
                     self.log(e, true);
                 }
                 Msg::PreviewArt(key, res) => {
@@ -308,9 +337,12 @@ impl App {
                 Msg::Finished(res) => {
                     self.generating = false;
                     match res {
-                        Ok(path) => {
-                            self.log(format!("Saved {}", path.display()), false);
-                            self.last_pdf = Some(path);
+                        Ok(paths) => {
+                            for p in &paths {
+                                self.log(format!("Saved {}", p.display()), false);
+                            }
+                            self.last_pdfs = paths;
+                            self.done_dialog = true;
                         }
                         Err(e) => self.log(format!("Failed: {e}"), true),
                     }
@@ -455,6 +487,28 @@ impl App {
                 }
             });
         }
+        if self.sources_changed() && !self.busy() {
+            ui.add_space(6.0);
+            egui::Frame::none()
+                .fill(Color32::from_rgb(255, 243, 205))
+                .rounding(6.0)
+                .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Your set selection changed since the cards were loaded. Update or revert before exporting.")
+                                .color(Color32::from_rgb(110, 80, 0)),
+                        );
+                        let can_update = !self.selected.is_empty() || !self.urls.is_empty();
+                        if ui.add_enabled(can_update, egui::Button::new(RichText::new("Update cards").strong())).clicked() {
+                            self.start_load();
+                        }
+                        if ui.button("Revert selection").clicked() {
+                            self.revert_sources();
+                        }
+                    });
+                });
+        }
         ui.add_space(8.0);
     }
 
@@ -583,6 +637,7 @@ impl App {
         }
         ui.add_space(4.0);
         let can_stack = !self.options.duplex() && self.options.mode != Mode::PerCard;
+        // (In a package, cut & stack applies to the imposed sheets.)
         ui.add_enabled_ui(can_stack, |ui| {
             ui.checkbox(&mut self.options.cut_stack, "Cut & stack order");
         });
@@ -612,6 +667,23 @@ impl App {
             ui.add(egui::Slider::new(&mut self.settings.blur, 0.0..=60.0).step_by(1.0).show_value(true));
         });
         ui.checkbox(&mut self.settings.show_name, "Show card name");
+        ui.checkbox(&mut self.settings.show_set, "Show set name");
+        ui.add_enabled_ui(self.settings.show_set, |ui| {
+            ui.indent("set_label", |ui| {
+                let example = self.cards.get(self.preview_index).cloned();
+                for (label, name) in [(SetLabel::Code, "Abbreviation"), (SetLabel::Name, "Full name"), (SetLabel::Both, "Both")] {
+                    let text = match &example {
+                        Some(c) => format!("{name}  ({})", label.text(c)),
+                        None => match label {
+                            SetLabel::Code => format!("{name}  (JTG)"),
+                            SetLabel::Name => format!("{name}  (Journey Together)"),
+                            SetLabel::Both => format!("{name}  (JTG - Journey Together)"),
+                        },
+                    };
+                    ui.radio_value(&mut self.settings.set_label, label, text);
+                }
+            });
+        });
 
         ui.add_space(12.0);
         ui.separator();
@@ -620,6 +692,7 @@ impl App {
         ui.radio_value(&mut self.options.mode, Mode::Home, "Home printer (Letter, 3 × 3)");
         ui.radio_value(&mut self.options.mode, Mode::Sheets, "Print shop: imposed sheets");
         ui.radio_value(&mut self.options.mode, Mode::PerCard, "Print shop: one card per page");
+        ui.radio_value(&mut self.options.mode, Mode::Package, "Print shop: full package");
         ui.add_space(6.0);
         match self.options.mode {
             Mode::Home => {
@@ -640,7 +713,15 @@ impl App {
                 ui.checkbox(&mut self.options.spacing.no_v_gap, "No vertical gap (rows touch)");
                 hint(ui, "Without a gap, neighbouring inserts share an edge, so one cut separates them.");
             }
-            Mode::Sheets => {
+            Mode::Sheets | Mode::Package => {
+                if self.options.mode == Mode::Package {
+                    hint(
+                        ui,
+                        "Exports three PDFs: imposed sheets with gutters, imposed sheets without \
+                         gutters, and one card per page. Sheet size and marks below apply to all.",
+                    );
+                    ui.add_space(4.0);
+                }
                 let paper = &pdf::PAPERS[self.options.paper];
                 egui::ComboBox::from_label("Sheet size").selected_text(paper.name).width(180.0).show_ui(ui, |ui| {
                     for (i, p) in pdf::PAPERS.iter().enumerate() {
@@ -651,6 +732,23 @@ impl App {
                 let orient = if g.page_w > g.page_h { "landscape" } else { "portrait" };
                 hint(ui, &format!("{} × {} = {} cards per sheet ({orient}).", g.cols, g.rows, g.per_page()));
                 ui.add_space(4.0);
+                let gutter_label = if self.options.mode == Mode::Package {
+                    "Preview without gutters"
+                } else {
+                    "No gutters (shared cuts)"
+                };
+                ui.checkbox(&mut self.options.no_gutter, gutter_label);
+                hint(
+                    ui,
+                    "No gutters: neighbouring cards share a trim line, so each line between cards is \
+                     one cut instead of two, and more cards may fit. Bleed stays on the outside edges. \
+                     Cutting must be accurate, since any drift shows a sliver of the neighbouring card.",
+                );
+                if self.options.mode == Mode::Sheets {
+                    let other = if self.options.no_gutter { "with gutters" } else { "without gutters" };
+                    ui.checkbox(&mut self.options.both_gutters, format!("Also export a version {other}"));
+                }
+                ui.add_space(4.0);
                 let m = &mut self.options.marks;
                 ui.checkbox(&mut m.crop, "Crop marks");
                 ui.checkbox(&mut m.registration, "Registration targets");
@@ -658,9 +756,8 @@ impl App {
                 ui.checkbox(&mut m.slug, "Slug line (job info)");
                 hint(
                     ui,
-                    "Cards are square-cut with 1/8\" bleed and placed bleed-to-bleed (double-cut the \
-                     gutters). Images are tagged sRGB with an output intent; the printer's RIP \
-                     converts to CMYK.",
+                    "Cards are square-cut with 1/8\" bleed. Images are tagged sRGB with an output \
+                     intent; the printer's RIP converts to CMYK.",
                 );
             }
             Mode::PerCard => {
@@ -679,6 +776,7 @@ impl App {
                 Mode::Home if self.options.duplex() => format!("{n} cards → {pages} pages, {} sheets of paper", pages / 2),
                 Mode::Home => format!("{n} cards → {pages} pages"),
                 Mode::Sheets => format!("{n} cards → {pages} sheets"),
+                Mode::Package => format!("{n} cards → {pages} sheets (previewed) + {n} single-card pages"),
                 Mode::PerCard => format!("{n} cards → {pages} pages"),
             };
             ui.add_space(4.0);
@@ -701,10 +799,14 @@ impl App {
         ui.label(RichText::new(self.out_root.display().to_string()).small().monospace());
 
         ui.add_space(16.0);
-        let can_generate = !self.cards.is_empty() && !self.busy();
-        let button = egui::Button::new(RichText::new("Generate PDF").size(16.0)).min_size(egui::vec2(ui.available_width(), 36.0));
+        let can_generate = !self.cards.is_empty() && !self.busy() && !self.sources_changed();
+        let label = if self.options.variants().len() > 1 { "Generate PDFs" } else { "Generate PDF" };
+        let button = egui::Button::new(RichText::new(label).size(16.0)).min_size(egui::vec2(ui.available_width(), 36.0));
         if ui.add_enabled(can_generate, button).clicked() {
             self.start_generate();
+        }
+        if self.sources_changed() {
+            hint(ui, "Update or revert the set selection (top of the window) first.");
         }
 
         if self.generating {
@@ -712,15 +814,13 @@ impl App {
             let frac = if t == 0 { 0.0 } else { d as f32 / t as f32 };
             ui.add(egui::ProgressBar::new(frac).text(format!("{d} / {t}")).animate(true));
         }
-        if let Some(pdf) = self.last_pdf.clone() {
+        if let Some(first) = self.last_pdfs.first().cloned() {
             ui.horizontal(|ui| {
-                if ui.button("Open PDF").clicked() {
-                    let _ = open::that(&pdf);
+                if self.last_pdfs.len() == 1 && ui.button("Open PDF").clicked() {
+                    let _ = open::that(&first);
                 }
-                if ui.button("Show folder").clicked() {
-                    if let Some(dir) = pdf.parent() {
-                        let _ = open::that(dir);
-                    }
+                if ui.button(format!("Show in {}", file_manager())).clicked() {
+                    reveal(&first);
                 }
             });
         }
@@ -859,8 +959,14 @@ impl App {
             let to_screen = |x: f32, y: f32| page.min + egui::vec2(x * k, y * k);
             let rounding = if rounded { pdf::CORNER_RADIUS * k } else { 0.0 };
             for (cell, c) in geo.cells.iter().enumerate() {
-                let [x, y, w, h] = c.image;
+                let [x, y, w, h] = c.clip;
                 let r = egui::Rect::from_min_size(to_screen(x, y), egui::vec2(w * k, h * k));
+                // Part of the full (bleed) image that shows through the clip.
+                let [ix, iy, iw, ih] = c.image;
+                let uv = egui::Rect::from_min_max(
+                    egui::pos2((x - ix) / iw, (y - iy) / ih),
+                    egui::pos2((x + w - ix) / iw, (y + h - iy) / ih),
+                );
                 let Some(i) = pages[p][cell] else {
                     painter.rect_stroke(r, rounding, egui::Stroke::new(1.0_f32, Color32::from_gray(225)));
                     continue;
@@ -868,7 +974,6 @@ impl App {
                 let card = &self.cards[i];
                 match self.thumbs.get(&card.key()) {
                     Some(tex) => {
-                        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                         painter.image(tex.id(), r, uv, Color32::WHITE);
                     }
                     None => {
@@ -931,6 +1036,95 @@ impl App {
     }
 }
 
+/// "Finder", "File Explorer" or "file manager", for button labels.
+fn file_manager() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Finder"
+    } else if cfg!(target_os = "windows") {
+        "File Explorer"
+    } else {
+        "file manager"
+    }
+}
+
+/// Opens the file manager with `path` selected (or its folder, as a fallback).
+fn reveal(path: &std::path::Path) {
+    let ok = if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg("-R").arg(path).spawn().is_ok()
+    } else if cfg!(target_os = "windows") {
+        let mut arg = std::ffi::OsString::from("/select,");
+        arg.push(path);
+        std::process::Command::new("explorer").arg(arg).spawn().is_ok()
+    } else {
+        false
+    };
+    if !ok {
+        if let Some(dir) = path.parent() {
+            let _ = open::that(dir);
+        }
+    }
+}
+
+impl App {
+    fn done_dialog(&mut self, ctx: &egui::Context) {
+        if !self.done_dialog || self.last_pdfs.is_empty() {
+            return;
+        }
+        // Dim the app behind the dialog.
+        let screen = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("done_backdrop"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(110));
+                ui.allocate_rect(screen, egui::Sense::click());
+            });
+        let mut close = false;
+        let n = self.last_pdfs.len();
+        egui::Window::new(if n == 1 { "Your PDF is ready" } else { "Your PDFs are ready" })
+            .order(egui::Order::Foreground)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(380.0);
+                if let Some(dir) = self.last_pdfs[0].parent() {
+                    ui.label(RichText::new(format!("Saved in {}", dir.display())).weak().small());
+                }
+                ui.add_space(6.0);
+                for p in self.last_pdfs.clone() {
+                    ui.horizontal(|ui| {
+                        let name = p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                        ui.label(RichText::new(name).monospace());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Open").clicked() {
+                                let _ = open::that(&p);
+                            }
+                        });
+                    });
+                }
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    let show = egui::Button::new(RichText::new(format!("Show in {}", file_manager())).strong());
+                    if ui.add(show).clicked() {
+                        reveal(&self.last_pdfs[0]);
+                        close = true;
+                    }
+                    if n == 1 && ui.button("Open PDF").clicked() {
+                        let _ = open::that(&self.last_pdfs[0]);
+                        close = true;
+                    }
+                    if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        close = true;
+                    }
+                });
+            });
+        if close {
+            self.done_dialog = false;
+        }
+    }
+}
+
 fn dashed_rect(painter: &egui::Painter, r: egui::Rect, color: Color32) {
     let stroke = egui::Stroke::new(1.0_f32, color);
     let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
@@ -966,5 +1160,6 @@ impl eframe::App for App {
 
         egui::CentralPanel::default().show(ctx, |ui| self.preview_panel(ui));
         self.set_picker(ctx);
+        self.done_dialog(ctx);
     }
 }

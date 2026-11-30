@@ -16,6 +16,8 @@ pub const BASE: &str = "https://limitlesstcg.com";
 pub struct Card {
     /// Code of the set the card belongs to, e.g. "DLR".
     pub set_code: String,
+    /// Full set name, e.g. "Delta Reign" (falls back to the code).
+    pub set_name: String,
     /// Number exactly as printed on the site, e.g. "1" or "TG05".
     pub number: String,
     pub name: String,
@@ -223,6 +225,7 @@ pub fn parse_card_list(html: &str, fallback_code: &str) -> Result<(String, Vec<C
     let row_sel = sel("table.card-list tr[data-hover]");
     let td_sel = sel("td");
     let symbol_sel = sel(".ptcg-symbol");
+    let set_sel = sel(".card-set[data-tooltip]");
 
     let mut cards = Vec::new();
     for row in doc.select(&row_sel) {
@@ -238,6 +241,13 @@ pub fn parse_card_list(html: &str, fallback_code: &str) -> Result<(String, Vec<C
         let set_code = Some(text_of(tds[0]))
             .filter(|c| !c.is_empty() && !c.contains(' '))
             .unwrap_or_else(|| fallback_code.to_string());
+        let set_name = tds[0]
+            .select(&set_sel)
+            .next()
+            .and_then(|e| e.value().attr("data-tooltip"))
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| set_code.clone());
         let (energy, kind) = match tds.get(3) {
             Some(td) => {
                 let energy = td.select(&symbol_sel).next().and_then(|s| text_of(s).chars().next());
@@ -254,6 +264,7 @@ pub fn parse_card_list(html: &str, fallback_code: &str) -> Result<(String, Vec<C
         let dex = energy.and_then(|_| crate::dex::lookup(&name));
         cards.push(Card {
             set_code,
+            set_name,
             number,
             name,
             energy,
@@ -334,7 +345,7 @@ mod tests {
     fn parses_card_rows() {
         let html = r#"<title>Delta Reign – Limitless</title><table class="data-table card-list"><tbody>
             <tr data-hover="https://x/DLR_001_R_EN_XS.png">
-              <td><span class="card-set">DLR</span></td><td><a>1</a></td><td><a>Heracross</a></td>
+              <td><span class="card-set" data-tooltip="Delta Reign">DLR</span></td><td><a>1</a></td><td><a>Heracross</a></td>
               <td><a><span class="ptcg-symbol">G</span> Basic</a></td><td><a> Common </a></td></tr>
             <tr data-hover="https://x/DLR_120_R_EN_XS.png">
               <td><span class="card-set">DLR</span></td><td><a>120</a></td><td><a>Boss&#039;s Orders</a></td>
@@ -342,6 +353,8 @@ mod tests {
             </tbody></table>"#;
         let (title, cards) = parse_card_list(html, "X").unwrap();
         assert_eq!(title, "Delta Reign");
+        assert_eq!(cards[0].set_name, "Delta Reign");
+        assert_eq!(cards[1].set_name, "DLR");
         assert_eq!(cards[0].energy, Some('G'));
         assert_eq!(cards[0].kind, "Basic");
         assert_eq!(cards[0].rarity, "Common");
