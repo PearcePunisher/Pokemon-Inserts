@@ -10,8 +10,8 @@ use image::DynamicImage;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc::UnboundedSender;
 
 /// Card art keyed by `Card::key()`.
 pub type ImageCache = Arc<Mutex<HashMap<String, Arc<DynamicImage>>>>;
@@ -28,17 +28,15 @@ pub enum Msg {
 
 #[derive(Clone)]
 pub struct Notifier {
-    tx: Sender<Msg>,
-    ctx: eframe::egui::Context,
+    tx: UnboundedSender<Msg>,
 }
 
 impl Notifier {
-    pub fn new(tx: Sender<Msg>, ctx: eframe::egui::Context) -> Self {
-        Self { tx, ctx }
+    pub fn new(tx: UnboundedSender<Msg>) -> Self {
+        Self { tx }
     }
     pub fn send(&self, msg: Msg) {
         let _ = self.tx.send(msg);
-        self.ctx.request_repaint();
     }
 }
 
@@ -343,8 +341,8 @@ mod tests {
         sort_cards(&mut cards, SortOptions::default());
         assert_eq!(cards[0].set_code, "MEE");
         let cache = ImageCache::default();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let n = Notifier::new(tx, eframe::egui::Context::default());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let n = Notifier::new(tx);
         let modes = [
             pdf::Options { mode: Mode::Home, ..Default::default() },
             pdf::Options { mode: Mode::Home, double_sided: true, ..Default::default() },
@@ -375,7 +373,7 @@ mod tests {
                 assert!(pdfs.iter().all(|p| p.exists()));
             }
         }
-        for m in rx.try_iter() {
+        while let Ok(m) = rx.try_recv() {
             if let Msg::Log(l) = m {
                 println!("{l}");
             }

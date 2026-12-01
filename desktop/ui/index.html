@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pokemon Inserts</title>
+  <link rel="icon" href="../assets/brand/mark.svg" type="image/svg+xml">
+  <link rel="preload" href="../assets/fonts/IBMPlexSans%5Bwdth,wght%5D.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <button class="btn icon menu-btn" id="menu-btn" type="button" aria-label="Open menu" aria-controls="drawer" aria-expanded="false" data-k="menu"></button>
+      <div class="brand"><img src="../assets/brand/mark.svg" alt="" width="20" height="20"><span>Pokemon Inserts</span></div>
+      <div class="topbar-title" id="topbar-title"></div>
+      <div class="job" id="job"></div>
+      <div class="gen" id="gen"></div>
+    </header>
+    <nav class="drawer" id="drawer" aria-label="Job settings">
+      <div class="drawer-top">
+        <div class="brand"><img src="../assets/brand/mark.svg" alt="" width="20" height="20"><span>Pokemon Inserts</span></div>
+        <button class="btn icon" id="menu-close" type="button" aria-label="Close menu"></button>
+      </div>
+      <div class="nav" id="nav"><span class="nav-indicator" id="nav-indicator" aria-hidden="true"></span></div>
+      <div class="drawer-foot">
+        <div id="drawer-pmap"></div>
+        <div class="version">v0.5.0</div>
+      </div>
+    </nav>
+    <main class="sheet" id="sheet">
+      <div class="sheet-inner">
+        <div id="title"></div>
+        <div class="work">
+          <section class="pane" id="pane" aria-labelledby="view-title"></section>
+          <section class="card" id="insert-card" aria-labelledby="insert-title"></section>
+          <section class="card" id="sheets-card" aria-labelledby="sheets-title"></section>
+        </div>
+      </div>
+    </main>
+  </div>
+  <div id="overlays"></div>
+  <div id="snack" role="status" aria-live="polite"></div>
+  <script src="charts.js"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

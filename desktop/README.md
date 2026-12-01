@@ -7,13 +7,11 @@ app with no Python required.
 ## Choosing cards
 
 - **Choose sets…** lists every set on [Limitless TCG](https://limitlesstcg.com/cards),
-  grouped by era, with a filter box. Tick as many as you like, then **Load cards**.
-- You can also **Add** any Limitless URL, such as a set page or a search
-  (`https://limitlesstcg.com/cards?q=pikachu`). Sets and URLs are combined into
-  one job, and duplicate cards are removed.
-- If you change the selection after loading, a banner asks you to **Update cards**
-  or **Revert selection**. Exporting is disabled until you do, so the PDF always
-  matches the sets shown at the top.
+  grouped by era, with a filter box. Tick as many as you like, then click **Done**
+  to automatically load the cards.
+- You can also paste any Limitless URL, such as a set page or a search
+  (`https://limitlesstcg.com/cards?q=pikachu`), and click **Add set** to fetch and
+  combine it into the current job. Duplicate cards are removed automatically.
 
 ## Order
 
@@ -103,7 +101,7 @@ cargo run --release -- https://limitlesstcg.com/cards/DLR    # start with a set 
 Bump `version` in `Cargo.toml`, commit, then tag and push:
 
 ```bash
-git tag v0.4.0 && git push origin v0.4.0
+git tag v0.5.0 && git push origin v0.5.0
 ```
 
 The **Release** GitHub Action builds the universal `.dmg` and the Windows

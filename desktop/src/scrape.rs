@@ -3,11 +3,17 @@
 //! - a set's cards via its list view, which carries number, name, type,
 //!   rarity and image URL for every card on a single page.
 
-use anyhow::{anyhow, bail, Context, Result};
+#[cfg(feature = "desktop")]
+use anyhow::Context;
+use anyhow::{anyhow, bail, Result};
+#[cfg(feature = "desktop")]
 use image::DynamicImage;
+#[cfg(feature = "desktop")]
 use reqwest::blocking::Client;
+#[cfg(feature = "desktop")]
 use reqwest::Url;
 use scraper::{ElementRef, Html, Selector};
+#[cfg(feature = "desktop")]
 use std::time::Duration;
 
 pub const BASE: &str = "https://limitlesstcg.com";
@@ -63,7 +69,7 @@ pub struct CardSet {
 }
 
 /// One row of the Limitless sets table.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SetInfo {
     pub code: String,
     pub name: String,
@@ -94,9 +100,10 @@ impl SetInfo {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub fn client() -> Result<Client> {
     Ok(Client::builder()
-        .user_agent("Mozilla/5.0 (compatible; PokemonInserts/0.3)")
+        .user_agent("Mozilla/5.0 (compatible; PokemonInserts/0.5)")
         .timeout(Duration::from_secs(30))
         .build()?)
 }
@@ -127,6 +134,7 @@ fn parse_date(s: &str) -> Option<u32> {
 }
 
 /// Fetches the list of all sets, newest era first, as shown on the site.
+#[cfg(feature = "desktop")]
 pub fn fetch_set_list(client: &Client) -> Result<Vec<SetInfo>> {
     let html = client.get(format!("{BASE}/cards")).send()?.error_for_status()?.text()?;
     parse_set_list(&html)
@@ -188,7 +196,48 @@ pub fn parse_set_list(html: &str) -> Result<Vec<SetInfo>> {
     Ok(sets)
 }
 
+/// Validates and normalizes a Limitless TCG cards URL (set or search) to list view.
+pub fn normalize_url(input_url: &str) -> Result<(String, String)> {
+    let raw = input_url.trim();
+    if raw.is_empty() {
+        bail!("Paste a Limitless TCG set or search URL");
+    }
+    let with_scheme = if raw.starts_with("http://") || raw.starts_with("https://") {
+        raw.to_string()
+    } else {
+        format!("https://{raw}")
+    };
+    let rest = with_scheme
+        .strip_prefix("https://")
+        .or_else(|| with_scheme.strip_prefix("http://"))
+        .ok_or_else(|| anyhow!("That doesn't look like a valid URL"))?;
+    let (host, path_and_query) = rest.split_once('/').unwrap_or((rest, ""));
+    let host_only = host.split(':').next().unwrap_or("");
+    if !(host_only.eq_ignore_ascii_case("limitlesstcg.com")
+        || host_only.to_ascii_lowercase().ends_with(".limitlesstcg.com"))
+    {
+        bail!("Please use a limitlesstcg.com cards URL, e.g. https://limitlesstcg.com/cards/DLR");
+    }
+    let (path, query) = path_and_query.split_once('?').unwrap_or((path_and_query, ""));
+    if !path.starts_with("cards") {
+        bail!("Please use a limitlesstcg.com/cards URL, e.g. https://limitlesstcg.com/cards/DLR");
+    }
+    let code = path
+        .split('/')
+        .rfind(|p| !p.is_empty())
+        .unwrap_or("set")
+        .to_uppercase();
+    let mut pairs: Vec<&str> = query
+        .split('&')
+        .filter(|p| !p.is_empty() && !p.starts_with("display="))
+        .collect();
+    pairs.push("display=list");
+    let normalized = format!("https://{host_only}/{path}?{}", pairs.join("&"));
+    Ok((normalized, code))
+}
+
 /// Fetches all cards on a Limitless set or search URL (forced to list view).
+#[cfg(feature = "desktop")]
 pub fn fetch_set(client: &Client, input_url: &str) -> Result<CardSet> {
     let mut url = Url::parse(input_url.trim()).context("That doesn't look like a valid URL")?;
     if !url.host_str().unwrap_or("").ends_with("limitlesstcg.com") {
@@ -291,6 +340,7 @@ fn image_candidates(url: &str) -> Vec<String> {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub fn download_image(client: &Client, card: &Card) -> Result<DynamicImage> {
     let mut last_err = anyhow!("no image URL");
     for url in &card.image_urls {
@@ -364,5 +414,18 @@ mod tests {
         assert_eq!(cards[1].kind, "Supporter");
         assert_eq!(cards[1].name, "Boss's Orders");
         assert_eq!(cards[1].dex, None);
+    }
+
+    #[test]
+    fn normalizes_limitless_urls() {
+        let (u, code) = normalize_url("https://limitlesstcg.com/cards/DLR").unwrap();
+        assert_eq!(u, "https://limitlesstcg.com/cards/DLR?display=list");
+        assert_eq!(code, "DLR");
+
+        let (u, code) = normalize_url("limitlesstcg.com/cards?q=pikachu").unwrap();
+        assert_eq!(u, "https://limitlesstcg.com/cards?q=pikachu&display=list");
+        assert_eq!(code, "CARDS");
+
+        assert!(normalize_url("https://example.com/cards/DLR").is_err());
     }
 }
